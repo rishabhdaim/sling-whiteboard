@@ -39,7 +39,7 @@ final class RegistrySource implements MetricSource {
     private static final Pattern LOG_CONTROL_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
 
     private final MetricRegistry registry;
-    private final WarningLimiter collectionWarnings = new WarningLimiter();
+    private final CollectionWarnings collectionWarnings = new CollectionWarnings();
 
     RegistrySource(MetricRegistry registry) {
         this.registry = registry;
