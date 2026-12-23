@@ -34,10 +34,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Exposes a native Metrics 4 registry through the backend-neutral reporting API. */
-record RegistrySource(MetricRegistry registry) implements MetricSource {
+final class RegistrySource implements MetricSource {
     private static final Logger LOG = LoggerFactory.getLogger(RegistrySource.class);
-    private static final WarningLimiter COLLECTION_WARNINGS = new WarningLimiter();
     private static final Pattern LOG_CONTROL_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
+
+    private final MetricRegistry registry;
+    private final WarningLimiter collectionWarnings = new WarningLimiter();
+
+    RegistrySource(MetricRegistry registry) {
+        this.registry = registry;
+    }
 
     /** {@inheritDoc} */
     @Override
@@ -47,10 +53,13 @@ record RegistrySource(MetricRegistry registry) implements MetricSource {
                 emit(sink, name, metric);
             } catch (RuntimeException | LinkageError e) {
                 String safeName = LOG_CONTROL_CHARACTERS.matcher(name).replaceAll("");
-                if (COLLECTION_WARNINGS.tryAcquire(System.nanoTime())) {
-                    LOG.warn("Unable to collect metric {} (repeat failures logged at debug)", safeName, e);
-                } else {
-                    LOG.debug("Unable to collect metric {}", safeName, e);
+                switch (collectionWarnings.acquire(name, System.nanoTime())) {
+                    case WARN -> LOG.warn("Unable to collect metric {} (repeat failures logged at debug)", safeName, e);
+                    case OVERFLOW -> {
+                        LOG.warn("Metric collection warning limit reached for a registry; additional failures logged at debug");
+                        LOG.debug("Unable to collect metric {}", safeName, e);
+                    }
+                    case REPEAT -> LOG.debug("Unable to collect metric {}", safeName, e);
                 }
             }
         });

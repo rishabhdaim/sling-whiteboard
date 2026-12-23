@@ -15,16 +15,38 @@
  */
 package org.apache.sling.metrics.prometheus.metrics4;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
-/** Bounds warning volume independently of metric cardinality. */
+/** Tracks repeat failures within one registry without retaining every metric name. */
 final class WarningLimiter {
-    private final AtomicReference<Long> lastWarning = new AtomicReference<>();
+    private static final long INTERVAL = TimeUnit.MINUTES.toNanos(1);
+    static final int MAX_TRACKED_METRICS = 256;
 
-    boolean tryAcquire(long now) {
-        Long previous = lastWarning.get();
-        return (previous == null || now - previous >= TimeUnit.MINUTES.toNanos(1))
-                && lastWarning.compareAndSet(previous, now);
+    private final Map<String, Long> lastWarnings = new HashMap<>();
+    private Long lastOverflowWarning;
+
+    synchronized Decision acquire(String metricName, long now) {
+        Long previous = lastWarnings.get(metricName);
+        if (previous != null && now - previous < INTERVAL) {
+            return Decision.REPEAT;
+        }
+        if (previous == null && lastWarnings.size() >= MAX_TRACKED_METRICS) {
+            lastWarnings.values().removeIf(last -> now - last >= INTERVAL);
+            if (lastWarnings.size() >= MAX_TRACKED_METRICS) {
+                if (lastOverflowWarning == null || now - lastOverflowWarning >= INTERVAL) {
+                    lastOverflowWarning = now;
+                    return Decision.OVERFLOW;
+                }
+                return Decision.REPEAT;
+            }
+        }
+        lastWarnings.put(metricName, now);
+        return Decision.WARN;
+    }
+
+    enum Decision {
+        WARN, OVERFLOW, REPEAT
     }
 }
