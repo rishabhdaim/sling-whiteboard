@@ -15,30 +15,20 @@
  */
 package org.apache.sling.metrics.prometheus.metrics4;
 
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
-
+import org.apache.sling.commons.metrics.reporting.util.WarningCooldown;
 import org.apache.sling.commons.metrics.reporting.util.WarningLimiter;
 
 /** Adds an overflow warning to the adapter's per-metric warning policy. */
 final class CollectionWarnings {
-    private static final long OVERFLOW_INTERVAL = TimeUnit.MINUTES.toNanos(1);
-
     private final WarningLimiter<String> limiter = new WarningLimiter<>();
-    private final AtomicReference<Long> lastOverflowWarning = new AtomicReference<>();
+    private final WarningCooldown overflowWarnings = new WarningCooldown();
 
     Decision acquire(String metricName, long now) {
         return switch (limiter.tryAcquire(metricName, now)) {
             case WARN -> Decision.WARN;
             case REPEAT -> Decision.REPEAT;
-            case AT_CAPACITY -> reserveOverflowWarning(now) ? Decision.OVERFLOW : Decision.REPEAT;
+            case AT_CAPACITY -> overflowWarnings.tryAcquire(now) ? Decision.OVERFLOW : Decision.REPEAT;
         };
-    }
-
-    private boolean reserveOverflowWarning(long now) {
-        Long previous = lastOverflowWarning.get();
-        return (previous == null || now - previous >= OVERFLOW_INTERVAL)
-                && lastOverflowWarning.compareAndSet(previous, now);
     }
 
     enum Decision {
