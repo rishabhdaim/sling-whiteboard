@@ -16,6 +16,10 @@
  */
 package org.apache.sling.metrics.prometheus.metrics4;
 
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.Assert;
@@ -53,5 +57,29 @@ public class WarningLimiterTest {
         Assert.assertEquals(WarningLimiter.Decision.REPEAT, limiter.acquire("metric0", interval - 1));
         Assert.assertEquals(WarningLimiter.Decision.WARN, limiter.acquire("another", interval));
         Assert.assertEquals(WarningLimiter.Decision.REPEAT, limiter.acquire("another", interval + 1));
+    }
+
+    /**
+     * Concurrent requests at expiry produce one fresh warning for the metric.
+     * @throws Exception if a competing request fails to complete
+     */
+    @Test
+    public void allowsOnlyOneConcurrentWarningWhenAMetricExpires() throws Exception {
+        WarningLimiter limiter = new WarningLimiter();
+        Assert.assertEquals(WarningLimiter.Decision.WARN, limiter.acquire("shared", 0));
+        long expiry = TimeUnit.MINUTES.toNanos(1);
+        CyclicBarrier start = new CyclicBarrier(2);
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        try {
+            Future<WarningLimiter.Decision> first = callers.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return limiter.acquire("shared", expiry);
+            });
+            start.await(5, TimeUnit.SECONDS);
+            WarningLimiter.Decision second = limiter.acquire("shared", expiry);
+            Assert.assertNotEquals(second, first.get(5, TimeUnit.SECONDS));
+        } finally {
+            callers.shutdownNow();
+        }
     }
 }

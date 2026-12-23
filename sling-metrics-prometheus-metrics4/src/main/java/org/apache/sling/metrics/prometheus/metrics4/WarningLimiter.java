@@ -15,8 +15,8 @@
  */
 package org.apache.sling.metrics.prometheus.metrics4;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 
 /** Tracks repeat failures within one registry without retaining every metric name. */
@@ -24,26 +24,35 @@ final class WarningLimiter {
     private static final long INTERVAL = TimeUnit.MINUTES.toNanos(1);
     static final int MAX_TRACKED_METRICS = 256;
 
-    private final Map<String, Long> lastWarnings = new HashMap<>();
+    private final ConcurrentMap<String, Long> lastWarnings = new ConcurrentHashMap<>();
     private Long lastOverflowWarning;
 
-    synchronized Decision acquire(String metricName, long now) {
-        Long previous = lastWarnings.get(metricName);
-        if (previous != null && now - previous < INTERVAL) {
+    Decision acquire(String metricName, long now) {
+        if (isRecent(lastWarnings.get(metricName), now)) {
             return Decision.REPEAT;
         }
-        if (previous == null && lastWarnings.size() >= MAX_TRACKED_METRICS) {
-            lastWarnings.values().removeIf(last -> now - last >= INTERVAL);
-            if (lastWarnings.size() >= MAX_TRACKED_METRICS) {
-                if (lastOverflowWarning == null || now - lastOverflowWarning >= INTERVAL) {
+        synchronized (lastWarnings) {
+            Long previous = lastWarnings.get(metricName);
+            if (isRecent(previous, now)) {
+                return Decision.REPEAT;
+            }
+            if (previous == null && lastWarnings.size() >= MAX_TRACKED_METRICS) {
+                lastWarnings.values().removeIf(last -> !isRecent(last, now));
+                if (lastWarnings.size() >= MAX_TRACKED_METRICS) {
+                    if (isRecent(lastOverflowWarning, now)) {
+                        return Decision.REPEAT;
+                    }
                     lastOverflowWarning = now;
                     return Decision.OVERFLOW;
                 }
-                return Decision.REPEAT;
             }
+            lastWarnings.put(metricName, now);
+            return Decision.WARN;
         }
-        lastWarnings.put(metricName, now);
-        return Decision.WARN;
+    }
+
+    private static boolean isRecent(Long previous, long now) {
+        return previous != null && now - previous < INTERVAL;
     }
 
     enum Decision {
